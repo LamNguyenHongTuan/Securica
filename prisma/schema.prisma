@@ -1,0 +1,137 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoomStatus {
+  WAITING
+  IN_PROGRESS
+  COMPLETED
+  EXPIRED
+}
+
+enum MatchStatus {
+  ACTIVE
+  COMPLETED
+}
+
+// Zero-PII User account: ONLY username + bcryptjs hash (never email, phone, real name, or IP).
+model User {
+  id           String            @id @default(uuid()) @db.Uuid
+  username     String            @unique @db.VarChar(20)
+  passwordHash String            @map("password_hash")
+  createdAt    DateTime          @default(now()) @map("created_at")
+  sessions     Session[]
+  hostedRooms  Room[]            @relation("RoomHost")
+  memberships  RoomPlayer[]
+  submissions  MatchSubmission[]
+  badges       UserBadge[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenHash String   @unique @map("token_hash")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+// Room.code intentionally omits a global @unique so expired/completed 4-digit codes can be reused.
+// Active room uniqueness (WHERE status IN ('WAITING', 'IN_PROGRESS')) is enforced by SQL partial index.
+model Room {
+  id         String       @id @default(uuid()) @db.Uuid
+  code       String       @db.Char(4)
+  hostUserId String       @map("host_user_id") @db.Uuid
+  status     RoomStatus   @default(WAITING)
+  maxPlayers Int          @default(4) @map("max_players")
+  expiresAt  DateTime     @map("expires_at")
+  createdAt  DateTime     @default(now()) @map("created_at")
+  host       User         @relation("RoomHost", fields: [hostUserId], references: [id], onDelete: Cascade)
+  players    RoomPlayer[]
+  matches    Match[]
+
+  @@index([code, status])
+  @@index([status, expiresAt])
+  @@map("rooms")
+}
+
+model RoomPlayer {
+  roomId   String   @map("room_id") @db.Uuid
+  userId   String   @map("user_id") @db.Uuid
+  isReady  Boolean  @default(false) @map("is_ready")
+  joinedAt DateTime @default(now()) @map("joined_at")
+  room     Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([roomId, userId])
+  @@index([userId])
+  @@map("room_players")
+}
+
+// Server-authoritative match state: roundsData stores sanitized client payloads + server ground truth.
+model Match {
+  id             String            @id @default(uuid()) @db.Uuid
+  roomId         String            @map("room_id") @db.Uuid
+  selectedGames  Json              @map("selected_games")
+  roundsData     Json              @map("rounds_data")
+  roundState     Json?             @map("round_state")
+  currentRound   Int               @default(0) @map("current_round")
+  roundStartedAt DateTime?         @map("round_started_at")
+  roundExpiresAt DateTime?         @map("round_expires_at")
+  status         MatchStatus       @default(ACTIVE)
+  createdAt      DateTime          @default(now()) @map("created_at")
+  room           Room              @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  submissions    MatchSubmission[]
+
+  @@index([roomId, status])
+  @@map("matches")
+}
+
+model MatchSubmission {
+  id              String   @id @default(uuid()) @db.Uuid
+  matchId         String   @map("match_id") @db.Uuid
+  roundIndex      Int      @map("round_index")
+  userId          String   @map("user_id") @db.Uuid
+  choiceId        String   @map("choice_id") @db.VarChar(64)
+  serverElapsedMs Int      @map("server_elapsed_ms")
+  awardedScore    Int      @map("awarded_score")
+  submittedAt     DateTime @default(now()) @map("submitted_at")
+  match           Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, roundIndex, userId])
+  @@map("match_submissions")
+}
+
+model UserBadge {
+  userId     String   @map("user_id") @db.Uuid
+  badgeId    String   @map("badge_id") @db.VarChar(32)
+  unlockedAt DateTime @default(now()) @map("unlocked_at")
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, badgeId])
+  @@map("user_badges")
+}
+
+model StaticScenario {
+  id          String   @id @default(uuid()) @db.Uuid
+  minigameId  String   @map("minigame_id") @db.VarChar(32)
+  payload     Json
+  groundTruth Json     @map("ground_truth")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([minigameId, isActive])
+  @@map("static_scenarios")
+}

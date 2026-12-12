@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import type { ReactNode } from 'react';
+import { SoundProvider } from '@/components/ui/SoundProvider';
+import { LocaleProvider } from '@/lib/i18n/LocaleProvider';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -20,7 +22,11 @@ export default async function RootLayout({
 
   return (
     <html lang="vi" data-csp-nonce={nonce ? 'active' : 'none'}>
-      <body className="min-h-screen antialiased">{children}</body>
+      <body className="min-h-screen antialiased">
+        <LocaleProvider>
+          <SoundProvider>{children}</SoundProvider>
+        </LocaleProvider>
+      </body>
     </html>
   );
 }
