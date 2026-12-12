@@ -156,7 +156,7 @@ export const LoginRequestSchema = z
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 
 export interface AuthUserResponse {
-  id: string;
+  userId: string;
   username: string;
   badges: BadgeId[];
 }
@@ -191,7 +191,7 @@ export type RealtimeAuthRequest = z.infer<typeof RealtimeAuthRequestSchema>;
 
 export interface RealtimeAuthResponse {
   token: string;
-  channel: string;
+  topic: string;
   expiresAt: string;
 }
 
@@ -202,6 +202,13 @@ export const StartMatchRequestSchema = z
   })
   .strict();
 export type StartMatchRequest = z.infer<typeof StartMatchRequestSchema>;
+
+export const AdvanceMatchRequestSchema = z
+  .object({
+    matchId: z.string().uuid(),
+  })
+  .strict();
+export type AdvanceMatchRequest = z.infer<typeof AdvanceMatchRequestSchema>;
 
 /* -------------------------------------------------------------------------- */
 /* 6. Server-Authoritative Minigame Submission (NO Score Allowed)             */
@@ -388,6 +395,29 @@ export interface RoomPlayerSummary {
   isHost: boolean;
   isReady: boolean;
   score: number;
+}
+
+export interface ActiveMatchSnapshot {
+  matchId: string;
+  totalRounds: number;
+  currentRoundIndex: number;
+  round: ClientRoundPayload | null;
+  roundExpiresAt: string | null;
+  bossHpPercent?: number;
+  submittedByCurrentUser: boolean;
+  status: 'ACTIVE' | 'COMPLETED';
+}
+
+export interface RoomSnapshot {
+  id: string;
+  code: string;
+  status: 'WAITING' | 'IN_PROGRESS' | 'COMPLETED' | 'EXPIRED';
+  hostUserId: string;
+  maxPlayers: number;
+  expiresAt: string;
+  players: RoomPlayerSummary[];
+  activeMatch: ActiveMatchSnapshot | null;
+  finalBadges: BadgeId[];
 }
 
 export type RoomRealtimeEvent =
