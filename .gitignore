@@ -1,0 +1,20 @@
+# Dependencies & build
+node_modules/
+.next/
+out/
+build/
+next-env.d.ts
+*.tsbuildinfo
+
+# Env files (strictly ignore all .env* files)
+.env*
+
+# Playwright artifacts
+playwright-report/
+test-results/
+blob-report/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
