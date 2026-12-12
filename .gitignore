@@ -5,9 +5,15 @@ out/
 build/
 next-env.d.ts
 *.tsbuildinfo
+coverage/
 
-# Env files (strictly ignore all .env* files)
+# Env files (strictly ignore all .env* files except example template)
 .env*
+!.env.example
+
+# Database local artifacts
+prisma/*.db
+prisma/*.db-journal
 
 # Playwright artifacts
 playwright-report/
