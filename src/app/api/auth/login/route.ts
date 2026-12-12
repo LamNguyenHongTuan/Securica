@@ -33,8 +33,10 @@ export async function POST(request: Request): Promise<NextResponse> {
     return jsonError(429, 'LOGIN_LOCKED', 'Too many failed login attempts. Try again in 15 minutes.');
   }
 
-  const user = await prisma.user.findUnique({
-    where: { username: trimmedUsername },
+  const user = await prisma.user.findFirst({
+    where: {
+      username: { equals: trimmedUsername, mode: 'insensitive' },
+    },
     select: {
       id: true,
       username: true,

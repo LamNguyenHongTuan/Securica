@@ -2,7 +2,7 @@ import 'server-only';
 import { GoogleGenAI, HarmBlockThreshold, HarmCategory, Type } from '@google/genai';
 import { z } from 'zod';
 import { getServerEnv } from '@/lib/env';
-import { containsBlockedSafetyTerm } from '@/lib/security/username';
+import { containsUnsafeFeedbackTerm } from '@/lib/security/username';
 import { prisma } from '@/lib/server/prisma';
 import { checkRateLimitOrBypass } from '@/lib/ai/rate-helper';
 import {
@@ -100,7 +100,7 @@ function sanitizeMascotLines(lines: readonly string[]): ShortLines | null {
     if (URL_OR_HTML_REGEX.test(trimmed) || PII_PATTERN_REGEX.test(trimmed)) {
       return null;
     }
-    if (containsBlockedSafetyTerm(trimmed)) {
+    if (containsUnsafeFeedbackTerm(trimmed)) {
       return null;
     }
     cleaned.push(trimmed);

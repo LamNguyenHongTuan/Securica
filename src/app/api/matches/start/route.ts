@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { NextResponse } from 'next/server';
+import { enforceRateLimit } from '@/lib/security/ratelimit';
 import { getAuthenticatedSession } from '@/lib/security/session';
 import { jsonError, parseStrictJsonBody } from '@/lib/server/http';
 import { buildMatchRounds, selectMatchMinigames } from '@/lib/server/match-engine';
@@ -25,6 +26,11 @@ export async function POST(request: Request): Promise<NextResponse> {
   const session = await getAuthenticatedSession();
   if (!session) {
     return jsonError(401, 'UNAUTHORIZED', 'Authentication required.');
+  }
+
+  const rate = await enforceRateLimit('matchStart', session.userId);
+  if (!rate.success) {
+    return jsonError(429, 'RATE_LIMITED', 'Too many match start requests. Please wait.');
   }
 
   const parsed = await parseStrictJsonBody(request, StartMatchRequestSchema);

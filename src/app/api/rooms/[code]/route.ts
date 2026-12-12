@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/security/session';
 import { jsonError } from '@/lib/server/http';
+import { advanceRoundIfReadyOrExpired } from '@/lib/server/match-engine';
 import { broadcastRoomEvent } from '@/lib/server/realtime';
 import {
   buildRoomSnapshot,
@@ -9,7 +10,7 @@ import {
   ROOM_INACTIVITY_TTL_MS,
   runSerializableTx,
 } from '@/lib/server/rooms';
-import { JoinRoomRequestSchema } from '@/types/game';
+import { JoinRoomRequestSchema, type RoomRealtimeEvent } from '@/types/game';
 
 export async function GET(
   _request: Request,
@@ -27,12 +28,14 @@ export async function GET(
   }
 
   await expireInactiveRooms();
-  const membership = await findActiveMemberRoom(code, session.userId);
+  const membership = await findActiveMemberRoom(code, session.userId, undefined, {
+    includeCompleted: true,
+  });
   if (!membership) {
     return jsonError(403, 'FORBIDDEN_ROOM_ACCESS', 'You are not a member of this room.');
   }
 
-  const snapshot = await buildRoomSnapshot(membership.roomId);
+  const snapshot = await buildRoomSnapshot(membership.roomId, session.userId);
   if (!snapshot) {
     return jsonError(404, 'ROOM_NOT_FOUND', 'Room not found.');
   }
@@ -55,11 +58,11 @@ export async function DELETE(
     return jsonError(400, 'INVALID_ROOM_CODE', 'Room code must be 4 digits.');
   }
 
-  const snapshot = await runSerializableTx(async (tx) => {
+  const outcome = await runSerializableTx(async (tx) => {
     await expireInactiveRooms(tx);
     const membership = await findActiveMemberRoom(code, session.userId, tx);
     if (!membership) {
-      return null;
+      return { snapshot: null, matchEvents: [] as RoomRealtimeEvent[] };
     }
 
     await tx.roomPlayer.delete({
@@ -82,7 +85,11 @@ export async function DELETE(
         where: { id: membership.roomId },
         data: { status: 'EXPIRED' },
       });
-      return null;
+      await tx.match.updateMany({
+        where: { roomId: membership.roomId, status: 'ACTIVE' },
+        data: { status: 'COMPLETED' },
+      });
+      return { snapshot: null, matchEvents: [] as RoomRealtimeEvent[] };
     }
 
     const nextHost = remaining[0]?.userId;
@@ -94,15 +101,37 @@ export async function DELETE(
       },
     });
 
-    return buildRoomSnapshot(membership.roomId, tx);
+    let matchEvents: RoomRealtimeEvent[] = [];
+    if (membership.status === 'IN_PROGRESS') {
+      const activeMatch = await tx.match.findFirst({
+        where: { roomId: membership.roomId, status: 'ACTIVE' },
+        select: { id: true },
+      });
+      if (activeMatch) {
+        const advanced = await advanceRoundIfReadyOrExpired(tx, activeMatch.id);
+        matchEvents = advanced.events;
+      }
+    }
+
+    const snapshot = await buildRoomSnapshot(membership.roomId, nextHost ?? session.userId, tx);
+    return { snapshot, matchEvents };
   });
 
-  if (snapshot) {
+  if (outcome.snapshot) {
     await broadcastRoomEvent(code, {
       type: 'room_state',
-      players: snapshot.players,
-      status: snapshot.status === 'IN_PROGRESS' ? 'IN_PROGRESS' : 'WAITING',
+      players: outcome.snapshot.players,
+      status:
+        outcome.snapshot.status === 'IN_PROGRESS'
+          ? 'IN_PROGRESS'
+          : outcome.snapshot.status === 'COMPLETED'
+            ? 'COMPLETED'
+            : 'WAITING',
     });
+  }
+
+  for (const event of outcome.matchEvents) {
+    await broadcastRoomEvent(code, event);
   }
 
   return NextResponse.json({ ok: true }, { status: 200 });

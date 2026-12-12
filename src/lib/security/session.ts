@@ -1,16 +1,14 @@
 import 'server-only';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import { SignJWT } from 'jose';
 import { cookies } from 'next/headers';
 import type { NextResponse } from 'next/server';
-import { requireServerSecret } from '@/lib/env';
+import { getServerEnv, requireServerSecret } from '@/lib/env';
 import { prisma } from '@/lib/server/prisma';
 
 const BCRYPT_COST = 12;
 const SESSION_COOKIE_NAME = 'cyberscout_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
-const REALTIME_JWT_TTL = '15m';
 
 export interface AuthenticatedSession {
   sessionId: string;
@@ -27,7 +25,13 @@ export async function verifyPassword(plainPassword: string, passwordHash: string
 }
 
 export function hashSessionToken(rawToken: string): string {
-  return crypto.createHash('sha256').update(rawToken).digest('hex');
+  const env = getServerEnv();
+  const isProductionStrict = env.NODE_ENV === 'production' && env.CYBERSCOUT_TEST_MODE !== '1';
+  const sessionSecret = isProductionStrict
+    ? requireServerSecret('SESSION_SECRET')
+    : (env.SESSION_SECRET ?? 'cyberscout-dev-session-secret-fallback');
+
+  return crypto.createHmac('sha256', sessionSecret).update(rawToken).digest('hex');
 }
 
 export function generateOpaqueSessionToken(): string {
@@ -35,7 +39,7 @@ export function generateOpaqueSessionToken(): string {
 }
 
 /**
- * Persists a new opaque SHA-256 hashed session in PostgreSQL and returns the raw cookie token.
+ * Persists a new opaque HMAC-SHA256 hashed session in PostgreSQL and returns the raw cookie token.
  */
 export async function createUserSession(userId: string): Promise<{ rawToken: string; expiresAt: Date }> {
   const rawToken = generateOpaqueSessionToken();
@@ -120,33 +124,4 @@ export async function revokeCurrentSession(): Promise<void> {
   await prisma.session.deleteMany({
     where: { tokenHash },
   });
-}
-
-/**
- * Mints a short-lived Supabase Realtime JWT (`role: 'authenticated'`, `sub: userId`)
- * evaluated by `public.is_room_member(realtime.topic(), auth.jwt() ->> 'sub')`.
- */
-export async function mintRealtimeJwt(
-  userId: string,
-  roomCode: string
-): Promise<{ token: string; expiresAt: string }> {
-  const jwtSecret = requireServerSecret('SUPABASE_JWT_SECRET');
-  const encodedSecret = new TextEncoder().encode(jwtSecret);
-  const expiresAtDate = new Date(Date.now() + 15 * 60 * 1000);
-
-  const token = await new SignJWT({
-    role: 'authenticated',
-    aud: 'authenticated',
-    room_code: roomCode,
-  })
-    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
-    .setSubject(userId)
-    .setIssuedAt()
-    .setExpirationTime(REALTIME_JWT_TTL)
-    .sign(encodedSecret);
-
-  return {
-    token,
-    expiresAt: expiresAtDate.toISOString(),
-  };
 }

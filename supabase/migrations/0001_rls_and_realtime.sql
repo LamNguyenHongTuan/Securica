@@ -41,7 +41,10 @@ CREATE POLICY "deny_all_user_badges"
 CREATE POLICY "deny_all_static_scenarios"
   ON public.static_scenarios FOR ALL TO anon, authenticated USING (false) WITH CHECK (false);
 
--- 4. Active 4-digit Room Code uniqueness (prevents permanent 4-digit code exhaustion)
+-- 4. Case-insensitive unique username & Active 4-digit Room Code uniqueness
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_idx
+  ON public.users (lower(username));
+
 CREATE UNIQUE INDEX IF NOT EXISTS rooms_active_code_unique_idx
   ON public.rooms (code)
   WHERE status IN ('WAITING', 'IN_PROGRESS');

@@ -33,6 +33,17 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   const trimmedUsername = username.normalize('NFKC').trim();
+
+  const existingUser = await prisma.user.findFirst({
+    where: {
+      username: { equals: trimmedUsername, mode: 'insensitive' },
+    },
+    select: { id: true },
+  });
+  if (existingUser) {
+    return jsonError(409, 'USERNAME_TAKEN', 'That scout handle is already taken.');
+  }
+
   const passwordHash = await hashPassword(password);
 
   try {

@@ -3,12 +3,7 @@ import 'server-only';
 const USERNAME_ALLOWLIST_REGEX = /^[a-zA-Z0-9_-]{3,20}$/;
 const CONSECUTIVE_DIGITS_REGEX = /\d{9,11}/;
 
-/**
- * Curated EN + VI profanity, slurs, grooming/PII bait, and unsafe terms.
- * Evaluated after NFKC + diacritic folding + leetspeak + separator stripping.
- */
-const BLOCKED_SAFETY_TERMS: readonly string[] = [
-  // English profanity & unsafe terms
+const ENGLISH_SUBSTRING_TERMS: readonly string[] = [
   'fuck',
   'shit',
   'bitch',
@@ -26,11 +21,19 @@ const BLOCKED_SAFETY_TERMS: readonly string[] = [
   'retard',
   'porn',
   'nude',
-  'sex',
   'rape',
-  'kill',
   'suicide',
-  // Vietnamese profanity (diacritic-folded)
+  'admin',
+  'moderator',
+  'cyberscoutstaff',
+];
+
+const ENGLISH_BOUNDARY_TERMS: readonly string[] = ['kill', 'sex'];
+
+/**
+ * ASCII-folded Vietnamese profanity for strict ASCII username handles (where diacritics do not exist).
+ */
+const USERNAME_VI_ASCII_TERMS: readonly string[] = [
   'dit',
   'ditme',
   'duma',
@@ -51,10 +54,29 @@ const BLOCKED_SAFETY_TERMS: readonly string[] = [
   'khonnan',
   'ngu',
   'occho',
-  // Admin / system impersonation
-  'admin',
-  'moderator',
-  'cyberscoutstaff',
+];
+
+/**
+ * Diacritic-preserving Vietnamese slurs for bilingual AI mascot feedback moderation.
+ * Prevents false positives against safe words like "người lớn", "các bạn", "buổi", and "ngủ".
+ */
+const DIACRITIC_VI_PROFANITY_PHRASES: readonly string[] = [
+  'địt',
+  'địt mẹ',
+  'đụ',
+  'đụ má',
+  'đụ mẹ',
+  'lồn',
+  'cái lồn',
+  'buồi',
+  'con cặc',
+  'cặc',
+  'vãi lồn',
+  'chó đẻ',
+  'mất dạy',
+  'khốn nạn',
+  'óc chó',
+  'ngu',
 ];
 
 const LEETSPEAK_MAP: Record<string, string> = {
@@ -66,11 +88,7 @@ const LEETSPEAK_MAP: Record<string, string> = {
   '7': 't',
 };
 
-/**
- * Normalizes text via NFKC, diacritic folding, lowercase, leetspeak mapping,
- * and separator stripping so obfuscated profanity cannot bypass blocklists.
- */
-export function normalizeForSafetyCheck(input: string, stripSeparators = true): string {
+function normalizeAsciiWithLeetspeak(input: string, stripSeparators: boolean): string {
   const folded = input
     .normalize('NFKC')
     .replace(/\u0111/g, 'd')
@@ -87,14 +105,38 @@ export function normalizeForSafetyCheck(input: string, stripSeparators = true): 
   return stripSeparators ? mapped.replace(/[^a-z0-9]/g, '') : mapped;
 }
 
-export function containsBlockedSafetyTerm(input: string): boolean {
-  const compact = normalizeForSafetyCheck(input, true);
-  const spaced = normalizeForSafetyCheck(input, false);
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
-  for (const term of BLOCKED_SAFETY_TERMS) {
+function matchesWordBoundaries(text: string, phrase: string): boolean {
+  const pattern = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(phrase)}($|[^\\p{L}\\p{N}])`, 'iu');
+  return pattern.test(text);
+}
+
+/**
+ * Username-focused safety blocklist (handles ASCII + separator + leetspeak tricks while
+ * matching 'kill'/'sex' and short VI tokens on segment boundaries so 'CyberSkill99' passes).
+ */
+export function containsBlockedSafetyTerm(input: string): boolean {
+  const compact = normalizeAsciiWithLeetspeak(input, true);
+  const spaced = normalizeAsciiWithLeetspeak(input, false);
+  const tokens = spaced.split(/[^a-z0-9]+/).filter(Boolean);
+
+  for (const term of ENGLISH_SUBSTRING_TERMS) {
+    if (compact.includes(term)) {
+      return true;
+    }
+  }
+
+  for (const term of ENGLISH_BOUNDARY_TERMS) {
+    if (tokens.includes(term) || compact === term) {
+      return true;
+    }
+  }
+
+  for (const term of USERNAME_VI_ASCII_TERMS) {
     if (term.length <= 3) {
-      // Short VI tokens (e.g. 'dm', 'vl', 'ngu') match whole segments or exact username
-      const tokens = spaced.split(/[^a-z0-9]+/).filter(Boolean);
       if (tokens.includes(term) || compact === term) {
         return true;
       }
@@ -102,6 +144,47 @@ export function containsBlockedSafetyTerm(input: string): boolean {
       return true;
     }
   }
+
+  return false;
+}
+
+/**
+ * Dedicated bilingual AI mascot moderation helper.
+ * Preserves Vietnamese diacritics before checking Vietnamese slurs so legitimate safety words
+ * ("người lớn", "các bạn", "buổi", "ngủ") are never falsely rejected.
+ */
+export function containsUnsafeFeedbackTerm(text: string): boolean {
+  const viNormalized = text.normalize('NFKC').toLowerCase();
+  for (const phrase of DIACRITIC_VI_PROFANITY_PHRASES) {
+    if (matchesWordBoundaries(viNormalized, phrase)) {
+      return true;
+    }
+  }
+
+  // English profanity / unsafe check (strictly avoiding VI diacritic folding collisions)
+  const asciiSpaced = text
+    .normalize('NFKC')
+    .replace(/[^\x00-\x7F]/g, ' ')
+    .toLowerCase();
+  let leetSpaced = '';
+  for (const ch of asciiSpaced) {
+    leetSpaced += LEETSPEAK_MAP[ch] ?? ch;
+  }
+  const enTokens = leetSpaced.split(/[^a-z0-9]+/).filter(Boolean);
+  const enCompact = leetSpaced.replace(/[^a-z0-9]/g, '');
+
+  for (const term of ENGLISH_SUBSTRING_TERMS) {
+    if (term !== 'admin' && term !== 'moderator' && term !== 'cyberscoutstaff' && enCompact.includes(term)) {
+      return true;
+    }
+  }
+
+  for (const term of ENGLISH_BOUNDARY_TERMS) {
+    if (enTokens.includes(term)) {
+      return true;
+    }
+  }
+
   return false;
 }
 

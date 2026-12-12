@@ -10,7 +10,10 @@ export type RateLimitBucket =
   | 'createRoom'
   | 'joinRoom'
   | 'quickEmote'
-  | 'aiFeedback';
+  | 'aiFeedback'
+  | 'matchStart'
+  | 'matchSubmit'
+  | 'realtimeAuth';
 
 interface BucketSpec {
   requests: number;
@@ -20,12 +23,15 @@ interface BucketSpec {
 }
 
 const BUCKET_SPECS: Record<RateLimitBucket, BucketSpec> = {
-  register: { requests: 5, windowMs: 10 * 60 * 1000, windowLabel: '10 m', prefix: 'cs:rl:register' },
+  register: { requests: 50, windowMs: 10 * 60 * 1000, windowLabel: '10 m', prefix: 'cs:rl:register' },
   login: { requests: 10, windowMs: 5 * 60 * 1000, windowLabel: '5 m', prefix: 'cs:rl:login' },
-  createRoom: { requests: 5, windowMs: 10 * 60 * 1000, windowLabel: '10 m', prefix: 'cs:rl:create_room' },
+  createRoom: { requests: 15, windowMs: 10 * 60 * 1000, windowLabel: '10 m', prefix: 'cs:rl:create_room' },
   joinRoom: { requests: 15, windowMs: 60 * 1000, windowLabel: '1 m', prefix: 'cs:rl:join_room' },
   quickEmote: { requests: 1, windowMs: 2 * 1000, windowLabel: '2 s', prefix: 'cs:rl:emote' },
   aiFeedback: { requests: 12, windowMs: 60 * 1000, windowLabel: '1 m', prefix: 'cs:rl:ai_feedback' },
+  matchStart: { requests: 10, windowMs: 60 * 1000, windowLabel: '1 m', prefix: 'cs:rl:match_start' },
+  matchSubmit: { requests: 30, windowMs: 60 * 1000, windowLabel: '1 m', prefix: 'cs:rl:match_submit' },
+  realtimeAuth: { requests: 30, windowMs: 60 * 1000, windowLabel: '1 m', prefix: 'cs:rl:realtime_auth' },
 };
 
 let cachedLimiters: Record<RateLimitBucket, Ratelimit> | null = null;
@@ -37,8 +43,10 @@ function getUpstashLimiters(): Record<RateLimitBucket, Ratelimit> | null {
   }
 
   const env = getServerEnv();
+  const isTestMode = env.CYBERSCOUT_TEST_MODE === '1' || env.NODE_ENV !== 'production';
+
   if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) {
-    if (env.NODE_ENV === 'production') {
+    if (!isTestMode) {
       throw new Error('Upstash Redis credentials are required in production');
     }
     return null;
@@ -80,9 +88,98 @@ function getUpstashLimiters(): Record<RateLimitBucket, Ratelimit> | null {
       limiter: Ratelimit.slidingWindow(BUCKET_SPECS.aiFeedback.requests, BUCKET_SPECS.aiFeedback.windowLabel),
       prefix: BUCKET_SPECS.aiFeedback.prefix,
     }),
+    matchStart: new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(BUCKET_SPECS.matchStart.requests, BUCKET_SPECS.matchStart.windowLabel),
+      prefix: BUCKET_SPECS.matchStart.prefix,
+    }),
+    matchSubmit: new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(BUCKET_SPECS.matchSubmit.requests, BUCKET_SPECS.matchSubmit.windowLabel),
+      prefix: BUCKET_SPECS.matchSubmit.prefix,
+    }),
+    realtimeAuth: new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(BUCKET_SPECS.realtimeAuth.requests, BUCKET_SPECS.realtimeAuth.windowLabel),
+      prefix: BUCKET_SPECS.realtimeAuth.prefix,
+    }),
   };
 
   return cachedLimiters;
+}
+
+function isPrivateOrLoopbackIp(ip: string): boolean {
+  const lower = ip.toLowerCase();
+  if (
+    lower === '::1' ||
+    lower.startsWith('fc') ||
+    lower.startsWith('fd') ||
+    lower.startsWith('fe80:') ||
+    lower.startsWith('::ffff:127.') ||
+    lower.startsWith('::ffff:10.') ||
+    lower.startsWith('::ffff:192.168.')
+  ) {
+    return true;
+  }
+
+  const parts = lower.split('.');
+  if (parts.length !== 4) {
+    return false;
+  }
+  const a = Number(parts[0]);
+  const b = Number(parts[1]);
+  if (Number.isNaN(a) || Number.isNaN(b)) {
+    return true;
+  }
+
+  return (
+    a === 10 ||
+    a === 127 ||
+    a === 0 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
+}
+
+function extractClientIp(headers: Headers): string {
+  if (process.env.CYBERSCOUT_TEST_MODE === '1') {
+    const testForwarded = headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+    if (testForwarded) {
+      return testForwarded;
+    }
+  }
+
+  const cfIp = headers.get('cf-connecting-ip')?.trim();
+  if (cfIp) {
+    return cfIp;
+  }
+
+  const vercelIp = headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim();
+  if (vercelIp) {
+    return vercelIp;
+  }
+
+  const realIp = headers.get('x-real-ip')?.trim();
+  if (realIp) {
+    return realIp;
+  }
+
+  const xffHeader = headers.get('x-forwarded-for');
+  if (xffHeader) {
+    const entries = xffHeader
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const candidate = entries[i];
+      if (candidate && !isPrivateOrLoopbackIp(candidate)) {
+        return candidate;
+      }
+    }
+  }
+
+  return 'unknown';
 }
 
 /**
@@ -90,13 +187,12 @@ function getUpstashLimiters(): Record<RateLimitBucket, Ratelimit> | null {
  * rate-limit buckets without ever logging or persisting raw IP addresses.
  */
 export function hashRequestIpForRateLimit(headers: Headers): string {
-  const forwardedFor = headers.get('x-forwarded-for');
-  const rawIp = forwardedFor?.split(',')[0]?.trim() || headers.get('x-real-ip')?.trim() || 'unknown';
+  const rawIp = extractClientIp(headers);
   const env = getServerEnv();
-  const salt =
-    env.NODE_ENV === 'production'
-      ? requireServerSecret('RATE_LIMIT_SALT')
-      : (env.RATE_LIMIT_SALT ?? 'cyberscout-dev-rate-limit-salt');
+  const isProductionStrict = env.NODE_ENV === 'production' && env.CYBERSCOUT_TEST_MODE !== '1';
+  const salt = isProductionStrict
+    ? requireServerSecret('RATE_LIMIT_SALT')
+    : (env.RATE_LIMIT_SALT ?? 'cyberscout-dev-rate-limit-salt');
 
   return crypto.createHmac('sha256', salt).update(rawIp).digest('hex');
 }

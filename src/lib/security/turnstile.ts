@@ -26,8 +26,9 @@ export async function verifyTurnstileToken(token: string): Promise<TurnstileResu
 
   const env = getServerEnv();
 
-  // Deterministic local/CI test fixture handling when NODE_ENV === 'test'
-  if (env.NODE_ENV === 'test' && env.TURNSTILE_SECRET_KEY === TURNSTILE_TEST_SECRET) {
+  // Deterministic local/CI test fixture handling when test mode is explicitly enabled
+  const isTestMode = env.NODE_ENV === 'test' || env.CYBERSCOUT_TEST_MODE === '1';
+  if (isTestMode && env.TURNSTILE_SECRET_KEY === TURNSTILE_TEST_SECRET) {
     if (token === 'test-turnstile-pass') {
       return { success: true, errorCodes: [] };
     }

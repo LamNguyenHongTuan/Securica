@@ -4,9 +4,11 @@ import { getAuthenticatedSession } from '@/lib/security/session';
 import { jsonError, parseStrictJsonBody } from '@/lib/server/http';
 import { broadcastRoomEvent } from '@/lib/server/realtime';
 import {
+  AlreadyInActiveMatchError,
   buildRoomSnapshot,
   countActiveRoomsAndPlayers,
   expireInactiveRooms,
+  leaveOtherWaitingRoomsOrRejectActiveMatch,
   ROOM_INACTIVITY_TTL_MS,
   runSerializableTx,
 } from '@/lib/server/rooms';
@@ -41,7 +43,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   const { code } = parsed.data;
 
   try {
-    const { snapshot, shouldBroadcast } = await runSerializableTx(async (tx) => {
+    const { snapshot, shouldBroadcast, leftRooms } = await runSerializableTx(async (tx) => {
       await expireInactiveRooms(tx);
 
       const room = await tx.room.findFirst({
@@ -63,6 +65,12 @@ export async function POST(request: Request): Promise<NextResponse> {
       if (!room) {
         throw new JoinError(404, 'ROOM_NOT_FOUND', 'Room not found or expired.');
       }
+
+      const leftWaitingRooms = await leaveOtherWaitingRoomsOrRejectActiveMatch(
+        tx,
+        session.userId,
+        room.id
+      );
 
       const alreadyMember = room.players.some((p) => p.userId === session.userId);
       if (!alreadyMember) {
@@ -94,9 +102,21 @@ export async function POST(request: Request): Promise<NextResponse> {
         data: { expiresAt: new Date(Date.now() + ROOM_INACTIVITY_TTL_MS) },
       });
 
-      const updatedSnapshot = await buildRoomSnapshot(room.id, tx);
-      return { snapshot: updatedSnapshot, shouldBroadcast: !alreadyMember };
+      const updatedSnapshot = await buildRoomSnapshot(room.id, session.userId, tx);
+      return {
+        snapshot: updatedSnapshot,
+        shouldBroadcast: !alreadyMember,
+        leftRooms: leftWaitingRooms,
+      };
     });
+
+    for (const left of leftRooms) {
+      await broadcastRoomEvent(left.code, {
+        type: 'room_state',
+        players: left.snapshot.players,
+        status: left.snapshot.status === 'IN_PROGRESS' ? 'IN_PROGRESS' : 'WAITING',
+      });
+    }
 
     if (snapshot && shouldBroadcast) {
       await broadcastRoomEvent(code, {
@@ -108,6 +128,9 @@ export async function POST(request: Request): Promise<NextResponse> {
 
     return NextResponse.json({ room: snapshot }, { status: 200 });
   } catch (error) {
+    if (error instanceof AlreadyInActiveMatchError) {
+      return jsonError(409, 'ALREADY_IN_ACTIVE_MATCH', error.message);
+    }
     if (error instanceof JoinError) {
       return jsonError(error.status, error.code, error.message);
     }

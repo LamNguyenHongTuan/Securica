@@ -44,7 +44,6 @@ jobs:
     runs-on: ubuntu-latest
     needs: security-and-static-checks
     env:
-      NODE_ENV: test
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -55,6 +54,7 @@ jobs:
       TURNSTILE_SECRET_KEY: 1x0000000000000000000000000000000AA
       SESSION_SECRET: ci-test-session-secret-min-32-chars-cyberscout
       RATE_LIMIT_SALT: ci-test-rate-limit-salt-16-chars
+      CYBERSCOUT_TEST_MODE: '1'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -71,13 +71,22 @@ jobs:
       - name: Generate Prisma Client
         run: npx prisma generate
 
+      - name: Sync database schema & seed static scenarios
+        run: |
+          npx prisma db push --skip-generate
+          npm run db:seed
+
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
       - name: Build Next.js production bundle
+        env:
+          NODE_ENV: production
         run: npm run build
 
       - name: Run Playwright E2E suite
+        env:
+          CYBERSCOUT_TEST_MODE: '1'
         run: npm run test:e2e
 
       - name: Upload Playwright HTML Report

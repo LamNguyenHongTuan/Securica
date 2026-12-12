@@ -3,11 +3,14 @@ import { enforceRateLimit, hashRequestIpForRateLimit } from '@/lib/security/rate
 import { getAuthenticatedSession } from '@/lib/security/session';
 import { verifyTurnstileToken } from '@/lib/security/turnstile';
 import { jsonError, parseStrictJsonBody } from '@/lib/server/http';
+import { broadcastRoomEvent } from '@/lib/server/realtime';
 import {
+  AlreadyInActiveMatchError,
   buildRoomSnapshot,
   countActiveRoomsAndPlayers,
   expireInactiveRooms,
   generateUniqueActiveRoomCode,
+  leaveOtherWaitingRoomsOrRejectActiveMatch,
   ROOM_INACTIVITY_TTL_MS,
   runSerializableTx,
 } from '@/lib/server/rooms';
@@ -49,6 +52,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     const result = await runSerializableTx(async (tx) => {
       await expireInactiveRooms(tx);
 
+      const leftRooms = await leaveOtherWaitingRoomsOrRejectActiveMatch(tx, session.userId);
+
       const { activeRooms, activePlayers } = await countActiveRoomsAndPlayers(tx);
       if (activeRooms >= PLATFORM_LIMITS.MAX_ACTIVE_ROOMS) {
         throw new CapacityError(503, 'MAX_ROOMS_REACHED', 'All 10 game rooms are currently busy.');
@@ -77,12 +82,26 @@ export async function POST(request: Request): Promise<NextResponse> {
         select: { id: true, code: true },
       });
 
-      const snapshot = await buildRoomSnapshot(createdRoom.id, tx);
-      return { roomId: createdRoom.id, code: createdRoom.code, room: snapshot };
+      const snapshot = await buildRoomSnapshot(createdRoom.id, session.userId, tx);
+      return { roomId: createdRoom.id, code: createdRoom.code, room: snapshot, leftRooms };
     });
 
-    return NextResponse.json(result, { status: 201 });
+    for (const left of result.leftRooms) {
+      await broadcastRoomEvent(left.code, {
+        type: 'room_state',
+        players: left.snapshot.players,
+        status: left.snapshot.status === 'IN_PROGRESS' ? 'IN_PROGRESS' : 'WAITING',
+      });
+    }
+
+    return NextResponse.json(
+      { roomId: result.roomId, code: result.code, room: result.room },
+      { status: 201 }
+    );
   } catch (error) {
+    if (error instanceof AlreadyInActiveMatchError) {
+      return jsonError(409, 'ALREADY_IN_ACTIVE_MATCH', error.message);
+    }
     if (error instanceof CapacityError) {
       return jsonError(error.status, error.code, error.message);
     }

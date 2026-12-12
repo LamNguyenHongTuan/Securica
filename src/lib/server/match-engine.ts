@@ -1,16 +1,22 @@
 import 'server-only';
 import crypto from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { getActiveMinigames, getMinigameById, type MinigameRegistryEntry } from '@/lib/games/registry';
-import type { PrismaTx } from '@/lib/server/rooms';
+import { evaluateMinigameRound } from '@/lib/games/validators';
+import { ROOM_INACTIVITY_TTL_MS, type PrismaTx } from '@/lib/server/rooms';
 import {
   PLATFORM_LIMITS,
   type BadgeId,
   type ClientRoundPayload,
   type MatchRoundState,
   type MinigameId,
+  type RoomPlayerSummary,
+  type RoomRealtimeEvent,
   type ServerRoundGroundTruth,
   type StoredMatchRound,
 } from '@/types/game';
+
+const ROUND_GRACE_MS = 2000;
 
 interface CuratedScenario {
   payload: Omit<ClientRoundPayload, 'roundIndex'>;
@@ -279,6 +285,10 @@ export interface EvaluatedChoice {
   updatedRoundState: MatchRoundState;
 }
 
+/**
+ * Single source of truth: delegates scoring and Boss Rush HP state calculation
+ * directly to the central validator dispatcher (`src/lib/games/validators/index.ts`).
+ */
 export function evaluateChoiceAgainstGroundTruth(params: {
   groundTruth: ServerRoundGroundTruth;
   choiceId: string;
@@ -286,91 +296,251 @@ export function evaluateChoiceAgainstGroundTruth(params: {
   durationSeconds: number;
   currentRoundState: MatchRoundState;
 }): EvaluatedChoice {
-  const { groundTruth, choiceId, serverElapsedMs, durationSeconds, currentRoundState } = params;
-  const durationMs = Math.max(1000, durationSeconds * 1000);
-  const speedRatio = Math.max(0, Math.min(1, 1 - serverElapsedMs / durationMs));
-  const nextState: MatchRoundState = { ...currentRoundState };
-  const registryBadge = getMinigameById(groundTruth.minigameId)?.badgeId ?? null;
+  const evaluated = evaluateMinigameRound({
+    groundTruth: params.groundTruth,
+    choiceId: params.choiceId,
+    serverElapsedMs: params.serverElapsedMs,
+    durationSeconds: params.durationSeconds,
+    currentRoundState: params.currentRoundState,
+  });
 
-  switch (groundTruth.minigameId) {
-    case 'password-forge': {
-      const isValid = groundTruth.validChoiceIds.includes(choiceId);
-      if (!isValid) {
-        return { isCorrect: false, awardedScore: 0, earnedBadge: null, updatedRoundState: nextState };
+  const registryBadge = getMinigameById(params.groundTruth.minigameId)?.badgeId ?? null;
+  const updatedRoundState: MatchRoundState =
+    'updatedRoundState' in evaluated && evaluated.updatedRoundState
+      ? (evaluated.updatedRoundState as MatchRoundState)
+      : { ...params.currentRoundState };
+
+  return {
+    isCorrect: evaluated.isCorrect,
+    awardedScore: evaluated.awardedScore,
+    earnedBadge: evaluated.unlocksBadge ? registryBadge : null,
+    updatedRoundState,
+  };
+}
+
+export interface AdvanceMatchResult {
+  advanced: boolean;
+  synergyBonusApplied: boolean;
+  roomCode: string | null;
+  events: RoomRealtimeEvent[];
+  leaderboard: RoomPlayerSummary[];
+  badgesByUser: Record<string, BadgeId[]>;
+}
+
+/**
+ * Anti-deadlock round transition engine.
+ * Advances `currentRound` (or completes the match + awards `first-match`) whenever either:
+ * 1) All current `room_players` have submitted for `currentRound`, OR
+ * 2) `now > roundExpiresAt + ROUND_GRACE_MS`.
+ */
+export async function advanceRoundIfReadyOrExpired(
+  tx: PrismaTx,
+  matchId: string
+): Promise<AdvanceMatchResult> {
+  const match = await tx.match.findUnique({
+    where: { id: matchId },
+    select: {
+      id: true,
+      roomId: true,
+      roundsData: true,
+      roundState: true,
+      currentRound: true,
+      roundExpiresAt: true,
+      status: true,
+      room: {
+        select: {
+          id: true,
+          code: true,
+          hostUserId: true,
+          players: {
+            orderBy: { joinedAt: 'asc' },
+            select: {
+              userId: true,
+              isReady: true,
+              user: { select: { username: true } },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (!match || match.status !== 'ACTIVE') {
+    return {
+      advanced: false,
+      synergyBonusApplied: false,
+      roomCode: match?.room.code ?? null,
+      events: [],
+      leaderboard: [],
+      badgesByUser: {},
+    };
+  }
+
+  const storedRounds = match.roundsData as unknown as StoredMatchRound[];
+  const roundIndex = match.currentRound;
+  const currentRound = storedRounds[roundIndex];
+  if (!currentRound) {
+    return {
+      advanced: false,
+      synergyBonusApplied: false,
+      roomCode: match.room.code,
+      events: [],
+      leaderboard: [],
+      badgesByUser: {},
+    };
+  }
+
+  const roundSubmissions = await tx.matchSubmission.findMany({
+    where: { matchId, roundIndex },
+    select: { userId: true, awardedScore: true },
+  });
+
+  const now = new Date();
+  const playerCount = match.room.players.length;
+  const allSubmitted = playerCount > 0 && roundSubmissions.length >= playerCount;
+  const isExpired = match.roundExpiresAt
+    ? now.getTime() > match.roundExpiresAt.getTime() + ROUND_GRACE_MS
+    : false;
+
+  if (!allSubmitted && !isExpired) {
+    return {
+      advanced: false,
+      synergyBonusApplied: false,
+      roomCode: match.room.code,
+      events: [],
+      leaderboard: [],
+      badgesByUser: {},
+    };
+  }
+
+  const nextRoundState: MatchRoundState = { ...((match.roundState ?? {}) as MatchRoundState) };
+  let synergyBonusApplied = false;
+
+  // Apply Cyber Boss Rush squad synergy bonus atomically once when round finishes
+  if (currentRound.groundTruth.minigameId === 'cyber-boss-rush' && playerCount > 0) {
+    const deflectRatio = (nextRoundState.roundDeflectCount ?? 0) / playerCount;
+    if (deflectRatio >= currentRound.groundTruth.teamSynergyThreshold) {
+      const updated = await tx.matchSubmission.updateMany({
+        where: { matchId, roundIndex, awardedScore: { gt: 0 } },
+        data: { awardedScore: { increment: 50 } },
+      });
+      if (updated.count > 0) {
+        synergyBonusApplied = true;
       }
-      const isBest = choiceId === groundTruth.bestChoiceId;
-      const bonus = Math.round((isBest ? 50 : 35) * speedRatio);
-      return {
-        isCorrect: true,
-        awardedScore: 100 + bonus,
-        earnedBadge: registryBadge,
-        updatedRoundState: nextState,
-      };
-    }
-
-    case 'chat-detective': {
-      if (choiceId === groundTruth.correctChoiceId) {
-        return {
-          isCorrect: true,
-          awardedScore: 120 + Math.round(40 * speedRatio),
-          earnedBadge: registryBadge,
-          updatedRoundState: nextState,
-        };
-      }
-      if (groundTruth.partialChoiceId && choiceId === groundTruth.partialChoiceId) {
-        return {
-          isCorrect: true,
-          awardedScore: 40,
-          earnedBadge: null,
-          updatedRoundState: nextState,
-        };
-      }
-      return { isCorrect: false, awardedScore: 0, earnedBadge: null, updatedRoundState: nextState };
-    }
-
-    case 'privacy-backpack': {
-      const isCorrect = choiceId === groundTruth.correctChoiceId;
-      return {
-        isCorrect,
-        awardedScore: isCorrect ? 100 + Math.round(50 * speedRatio) : 0,
-        earnedBadge: isCorrect ? registryBadge : null,
-        updatedRoundState: nextState,
-      };
-    }
-
-    case 'phishing-bridge': {
-      const isCorrect = choiceId === groundTruth.correctChoiceId;
-      return {
-        isCorrect,
-        awardedScore: isCorrect ? 125 + Math.round(50 * speedRatio) : 0,
-        earnedBadge: isCorrect ? registryBadge : null,
-        updatedRoundState: nextState,
-      };
-    }
-
-    case 'truth-lens': {
-      const isCorrect = choiceId === groundTruth.correctChoiceId;
-      return {
-        isCorrect,
-        awardedScore: isCorrect ? 120 + Math.round(40 * speedRatio) : 0,
-        earnedBadge: isCorrect ? registryBadge : null,
-        updatedRoundState: nextState,
-      };
-    }
-
-    case 'cyber-boss-rush': {
-      const isCorrect = choiceId === groundTruth.correctChoiceId;
-      if (isCorrect) {
-        const currentHp = nextState.bossHpPercent ?? 100;
-        nextState.bossHpPercent = Math.max(0, currentHp - groundTruth.bossDamageOnHit);
-        nextState.roundDeflectCount = (nextState.roundDeflectCount ?? 0) + 1;
-      }
-      return {
-        isCorrect,
-        awardedScore: isCorrect ? 150 + Math.round(50 * speedRatio) : 0,
-        earnedBadge: isCorrect ? registryBadge : null,
-        updatedRoundState: nextState,
-      };
     }
   }
+
+  const events: RoomRealtimeEvent[] = [
+    {
+      type: 'round_end',
+      roundIndex,
+      ...(nextRoundState.bossHpPercent !== undefined
+        ? { bossHpPercent: nextRoundState.bossHpPercent }
+        : {}),
+    },
+  ];
+
+  const badgesByUser: Record<string, BadgeId[]> = {};
+  const nextRoundIndex = roundIndex + 1;
+  const upcoming = storedRounds[nextRoundIndex];
+
+  if (upcoming) {
+    const nextExpires = new Date(now.getTime() + upcoming.clientPayload.durationSeconds * 1000);
+    nextRoundState.roundDeflectCount = 0;
+
+    await tx.match.update({
+      where: { id: matchId },
+      data: {
+        currentRound: nextRoundIndex,
+        roundStartedAt: now,
+        roundExpiresAt: nextExpires,
+        roundState: nextRoundState as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    const sanitizedUpcoming: ClientRoundPayload =
+      nextRoundState.bossHpPercent !== undefined &&
+      upcoming.clientPayload.minigameId === 'cyber-boss-rush'
+        ? { ...upcoming.clientPayload, bossHpPercent: nextRoundState.bossHpPercent }
+        : upcoming.clientPayload;
+
+    events.push({
+      type: 'round_start',
+      matchId,
+      round: sanitizedUpcoming,
+      roundExpiresAt: nextExpires.toISOString(),
+    });
+  } else {
+    await tx.match.update({
+      where: { id: matchId },
+      data: {
+        status: 'COMPLETED',
+        roundState: nextRoundState as unknown as Prisma.InputJsonValue,
+      },
+    });
+    await tx.room.update({
+      where: { id: match.roomId },
+      data: {
+        status: 'COMPLETED',
+        expiresAt: new Date(Date.now() + ROOM_INACTIVITY_TTL_MS),
+      },
+    });
+
+    for (const player of match.room.players) {
+      await tx.userBadge.upsert({
+        where: {
+          userId_badgeId: {
+            userId: player.userId,
+            badgeId: 'first-match',
+          },
+        },
+        update: {},
+        create: {
+          userId: player.userId,
+          badgeId: 'first-match',
+        },
+      });
+      const userBadges = await tx.userBadge.findMany({
+        where: { userId: player.userId },
+        select: { badgeId: true },
+      });
+      badgesByUser[player.userId] = userBadges.map((b) => b.badgeId as BadgeId);
+    }
+  }
+
+  const allSubmissions = await tx.matchSubmission.findMany({
+    where: { matchId },
+    select: { userId: true, awardedScore: true },
+  });
+
+  const scoreByUser = new Map<string, number>();
+  for (const sub of allSubmissions) {
+    scoreByUser.set(sub.userId, (scoreByUser.get(sub.userId) ?? 0) + sub.awardedScore);
+  }
+
+  const leaderboard: RoomPlayerSummary[] = match.room.players.map((p) => ({
+    userId: p.userId,
+    username: p.user.username,
+    isHost: p.userId === match.room.hostUserId,
+    isReady: p.isReady,
+    score: scoreByUser.get(p.userId) ?? 0,
+  }));
+
+  if (!upcoming) {
+    events.push({
+      type: 'match_complete',
+      matchId,
+      leaderboard,
+      badgesByUser,
+    });
+  }
+
+  return {
+    advanced: true,
+    synergyBonusApplied,
+    roomCode: match.room.code,
+    events,
+    leaderboard,
+    badgesByUser,
+  };
 }
