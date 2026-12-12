@@ -66,7 +66,21 @@ export default function PrivacyBackpackCanvas({
             </Group>
 
             {/* Draggable Item Card (Center) */}
-            <Group x={236} y={54} draggable={!disabled}>
+            <Group
+              x={236}
+              y={54}
+              draggable={!disabled}
+              onDragEnd={(event) => {
+                const dropX = event.target.x();
+                if (dropX < 220 && round.choices[0]) {
+                  handleSelect(round.choices[0].choice_id);
+                } else if (dropX > 360 && round.choices[1]) {
+                  handleSelect(round.choices[1].choice_id);
+                } else {
+                  event.target.position({ x: 236, y: 54 });
+                }
+              }}
+            >
               <Rect
                 width={168}
                 height={112}

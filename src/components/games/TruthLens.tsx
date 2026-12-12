@@ -16,14 +16,30 @@ interface TruthLensProps {
 }
 
 export default function TruthLens({ round, disabled, onSubmitChoice }: TruthLensProps) {
-  const { pickLines, pickText, t } = useLocale();
+  const { locale, pickLines, pickText, t } = useLocale();
   const { playCue } = useSound();
   const [revealedIds, setRevealedIds] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   function revealClue(clueId: string) {
-    playCue('tap');
-    setRevealedIds((prev) => (prev.includes(clueId) ? prev : [...prev, clueId]));
+    setRevealedIds((prev) => {
+      if (prev.includes(clueId)) {
+        return prev;
+      }
+      playCue('tap');
+      return [...prev, clueId];
+    });
+  }
+
+  function inspectLensPosition(lensX: number, lensY: number) {
+    round.headlineCard.clueHotspots.forEach((clue, idx) => {
+      const targetX = 140 + idx * 320;
+      const targetY = 176;
+      const distance = Math.hypot(lensX - targetX, lensY - targetY);
+      if (distance <= 95) {
+        revealClue(clue.id);
+      }
+    });
   }
 
   function handleSelect(choiceId: string) {
@@ -90,7 +106,13 @@ export default function TruthLens({ round, disabled, onSubmitChoice }: TruthLens
                     y={15}
                     width={200}
                     align="center"
-                    text={isRevealed ? pickText(clue.hint) : `Clue #${idx + 1}`}
+                    text={
+                      isRevealed
+                        ? pickText(clue.hint)
+                        : locale === 'vi'
+                          ? `Đầu mối #${idx + 1}`
+                          : `Clue #${idx + 1}`
+                    }
                     fontSize={13}
                     fontStyle="bold"
                     fill="#0F172A"
@@ -100,7 +122,13 @@ export default function TruthLens({ round, disabled, onSubmitChoice }: TruthLens
             })}
 
             {/* Draggable Magnifying Lens */}
-            <Group x={320} y={88} draggable>
+            <Group
+              x={320}
+              y={88}
+              draggable
+              onDragMove={(event) => inspectLensPosition(event.target.x(), event.target.y())}
+              onDragEnd={(event) => inspectLensPosition(event.target.x(), event.target.y())}
+            >
               <Circle radius={34} fill="rgba(56, 189, 248, 0.28)" stroke="#0284C7" strokeWidth={6} />
               <Rect x={22} y={22} width={28} height={10} rotation={45} fill="#B45309" cornerRadius={4} />
             </Group>
@@ -125,7 +153,13 @@ export default function TruthLens({ round, disabled, onSubmitChoice }: TruthLens
                 className="w-full text-sm"
               >
                 <Search className="h-4 w-4 shrink-0" />
-                <span>{isRevealed ? pickText(clue.hint) : `#${idx + 1}`}</span>
+                <span>
+                  {isRevealed
+                    ? pickText(clue.hint)
+                    : locale === 'vi'
+                      ? `Đầu mối #${idx + 1}`
+                      : `Clue #${idx + 1}`}
+                </span>
               </ChunkyButton>
             );
           })}

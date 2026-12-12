@@ -31,18 +31,18 @@ export default function PhishingBridge({ round, disabled, onSubmitChoice }: Phis
       <MascotDialogue lines={pickLines(round.promptLines)} mood="alert" />
 
       <div className="overflow-hidden rounded-3xl border-4 border-sky-200 bg-sky-900 p-2 shadow-inner">
-        <Stage width={640} height={225} className="mx-auto max-w-full">
+        <Stage width={640} height={240} className="mx-auto max-w-full">
           <Layer>
             {/* Sky & Chasm */}
-            <Rect x={0} y={0} width={640} height={225} fill="#075985" cornerRadius={20} />
-            <Rect x={0} y={175} width={640} height={50} fill="#0F172A" cornerRadius={12} />
+            <Rect x={0} y={0} width={640} height={240} fill="#075985" cornerRadius={20} />
+            <Rect x={0} y={190} width={640} height={50} fill="#0F172A" cornerRadius={12} />
             {/* Left & Right Cliffs */}
-            <Rect x={0} y={24} width={88} height={190} fill="#10B981" cornerRadius={14} />
-            <Rect x={552} y={24} width={88} height={190} fill="#10B981" cornerRadius={14} />
+            <Rect x={0} y={20} width={88} height={204} fill="#10B981" cornerRadius={14} />
+            <Rect x={552} y={20} width={88} height={204} fill="#10B981" cornerRadius={14} />
 
-            {/* 3 Rope Bridges */}
+            {/* 3 Rope Bridges (>= 48px height touch targets) */}
             {round.bridges.map((bridge, idx) => {
-              const by = 28 + idx * 54;
+              const by = 24 + idx * 60;
               const isSelected = selectedId === bridge.choice_id;
               return (
                 <Group
@@ -54,7 +54,7 @@ export default function PhishingBridge({ round, disabled, onSubmitChoice }: Phis
                 >
                   <Rect
                     width={456}
-                    height={44}
+                    height={48}
                     fill={isSelected ? '#34D399' : '#FDE68A'}
                     stroke={isSelected ? '#FFFFFF' : '#B45309'}
                     strokeWidth={3}
@@ -62,7 +62,7 @@ export default function PhishingBridge({ round, disabled, onSubmitChoice }: Phis
                   />
                   <Text
                     x={14}
-                    y={14}
+                    y={16}
                     width={296}
                     text={bridge.displayUrl}
                     fontSize={14}
@@ -71,7 +71,7 @@ export default function PhishingBridge({ round, disabled, onSubmitChoice }: Phis
                   />
                   <Text
                     x={318}
-                    y={14}
+                    y={16}
                     width={126}
                     align="right"
                     text={pickText(bridge.urgencyTag)}
@@ -86,7 +86,7 @@ export default function PhishingBridge({ round, disabled, onSubmitChoice }: Phis
             {/* CyberScout Explorer Avatar Crossing */}
             <Circle
               x={selectedIndex >= 0 ? 520 : 48}
-              y={selectedIndex >= 0 ? 50 + selectedIndex * 54 : 108}
+              y={selectedIndex >= 0 ? 48 + selectedIndex * 60 : 112}
               radius={20}
               fill="#38BDF8"
               stroke="#FFFFFF"

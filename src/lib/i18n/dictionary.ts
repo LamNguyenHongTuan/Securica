@@ -56,6 +56,7 @@ export interface UiDictionary {
   bossHpLabel: string;
   squadSynergyTip: string;
   cyberHeroBossDesc: string;
+  turnstileMissingConfig: string;
 }
 
 export const UI_DICTIONARY: Record<Locale, UiDictionary> = {
@@ -115,6 +116,7 @@ export const UI_DICTIONARY: Record<Locale, UiDictionary> = {
     bossHpLabel: 'Máu Glitch-Bot',
     squadSynergyTip: 'Cả đội cùng bật khiên đúng sẽ kích hoạt sát thương cộng hưởng!',
     cyberHeroBossDesc: 'Đánh bại Glitch-Bot 9000 cùng đồng đội ở Vòng 4!',
+    turnstileMissingConfig: 'Thiếu cấu hình xác minh bảo mật Turnstile.',
   },
   en: {
     brandTagline: '2D Kid-Safe Cybersecurity Adventure',
@@ -172,6 +174,7 @@ export const UI_DICTIONARY: Record<Locale, UiDictionary> = {
     bossHpLabel: 'Glitch-Bot HP',
     squadSynergyTip: 'Team up with counter-shields to trigger squad synergy!',
     cyberHeroBossDesc: 'Defeat Glitch-Bot 9000 with your squad in Round 4!',
+    turnstileMissingConfig: 'Turnstile security verification is not configured.',
   },
 };
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { ShieldCheck } from 'lucide-react';
+import { AlertTriangle, ShieldCheck } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ChunkyButton } from '@/components/ui/ChunkyButton';
 import { useLocale } from '@/lib/i18n/LocaleProvider';
@@ -36,8 +36,12 @@ export function TurnstileWidget({ onTokenChange, resetSignal = 0 }: TurnstileWid
   const [verifiedTest, setVerifiedTest] = useState(false);
   const [useTestFallback, setUseTestFallback] = useState(false);
 
-  const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? TEST_SITE_KEY;
+  const envSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+  const isProd = process.env.NODE_ENV === 'production';
+  const siteKey = envSiteKey ?? (!isProd ? TEST_SITE_KEY : '');
+  const allowTestFallback = !isProd || envSiteKey === TEST_SITE_KEY;
   const isOfficialTestKey = siteKey === TEST_SITE_KEY;
+  const isMissingInProd = isProd && siteKey.length === 0;
 
   useEffect(() => {
     setVerifiedTest(false);
@@ -45,6 +49,10 @@ export function TurnstileWidget({ onTokenChange, resetSignal = 0 }: TurnstileWid
   }, [resetSignal, onTokenChange]);
 
   useEffect(() => {
+    if (isMissingInProd || !siteKey) {
+      return;
+    }
+
     let cancelled = false;
     let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -60,7 +68,7 @@ export function TurnstileWidget({ onTokenChange, resetSignal = 0 }: TurnstileWid
         callback: (token) => onTokenChange(token),
         'expired-callback': () => onTokenChange(''),
         'error-callback': () => {
-          if (isOfficialTestKey) {
+          if (allowTestFallback && isOfficialTestKey) {
             setUseTestFallback(true);
           } else {
             onTokenChange('');
@@ -84,14 +92,14 @@ export function TurnstileWidget({ onTokenChange, resetSignal = 0 }: TurnstileWid
           mountWidget();
         };
         script.onerror = () => {
-          if (isOfficialTestKey && !cancelled) {
+          if (allowTestFallback && isOfficialTestKey && !cancelled) {
             setUseTestFallback(true);
           }
         };
         document.head.appendChild(script);
       }
 
-      if (isOfficialTestKey) {
+      if (allowTestFallback && isOfficialTestKey) {
         fallbackTimer = setTimeout(() => {
           if (!cancelled && !window.turnstile) {
             setUseTestFallback(true);
@@ -110,7 +118,20 @@ export function TurnstileWidget({ onTokenChange, resetSignal = 0 }: TurnstileWid
         widgetIdRef.current = null;
       }
     };
-  }, [siteKey, isOfficialTestKey, onTokenChange, resetSignal]);
+  }, [siteKey, isMissingInProd, allowTestFallback, isOfficialTestKey, onTokenChange, resetSignal]);
+
+  if (isMissingInProd) {
+    return (
+      <div
+        role="alert"
+        data-testid="turnstile-missing-config"
+        className="flex min-h-12 items-center gap-2 rounded-2xl border-2 border-rose-300 bg-rose-50 p-3 text-sm font-bold text-rose-800"
+      >
+        <AlertTriangle className="h-5 w-5 shrink-0" />
+        <span>{t.turnstileMissingConfig}</span>
+      </div>
+    );
+  }
 
   return (
     <div className="rounded-2xl border-2 border-sky-200 bg-sky-50/70 p-3">
@@ -118,7 +139,7 @@ export function TurnstileWidget({ onTokenChange, resetSignal = 0 }: TurnstileWid
         {t.turnstileLabel}
       </p>
 
-      {useTestFallback && isOfficialTestKey ? (
+      {useTestFallback && allowTestFallback && isOfficialTestKey ? (
         <ChunkyButton
           variant={verifiedTest ? 'emerald' : 'slate'}
           className="w-full"

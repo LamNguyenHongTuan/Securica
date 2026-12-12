@@ -1,5 +1,5 @@
 import 'server-only';
-import type { ServerRoundGroundTruth } from '@/types/game';
+import type { MatchRoundState, ServerRoundGroundTruth } from '@/types/game';
 
 export type PasswordForgeGroundTruth = Extract<ServerRoundGroundTruth, { minigameId: 'password-forge' }>;
 
@@ -7,6 +7,7 @@ export interface ValidatorOutcome {
   isCorrect: boolean;
   awardedScore: number;
   unlocksBadge: boolean;
+  updatedRoundState?: MatchRoundState;
 }
 
 /**

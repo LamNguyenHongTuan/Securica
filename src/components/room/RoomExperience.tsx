@@ -20,18 +20,11 @@ import {
   type MinigameSubmissionResponse,
   type RoomPlayerSummary,
   type RoomRealtimeEvent,
+  type RoomSnapshot,
 } from '@/types/game';
 
-interface RoomSnapshotData {
-  id: string;
-  code: string;
-  status: 'WAITING' | 'IN_PROGRESS' | 'COMPLETED' | 'EXPIRED';
-  hostUserId: string;
-  players: RoomPlayerSummary[];
-}
-
 interface RoomExperienceProps {
-  initialRoom: RoomSnapshotData;
+  initialRoom: RoomSnapshot;
   currentUserId: string;
   currentUsername: string;
 }
@@ -46,20 +39,84 @@ export function RoomExperience({
   const router = useRouter();
 
   const [players, setPlayers] = useState<RoomPlayerSummary[]>(initialRoom.players);
-  const [roomStatus, setRoomStatus] = useState<RoomSnapshotData['status']>(initialRoom.status);
+  const [roomStatus, setRoomStatus] = useState<RoomSnapshot['status']>(initialRoom.status);
   const [recentEmotes, setRecentEmotes] = useState<ReceivedEmote[]>([]);
-  const [matchId, setMatchId] = useState<string | null>(null);
-  const [activeRound, setActiveRound] = useState<ClientRoundPayload | null>(null);
-  const [roundExpiresAt, setRoundExpiresAt] = useState<string | null>(null);
-  const [secondsLeft, setSecondsLeft] = useState<number>(0);
+  const [matchId, setMatchId] = useState<string | null>(initialRoom.activeMatch?.matchId ?? null);
+  const [activeRound, setActiveRound] = useState<ClientRoundPayload | null>(
+    initialRoom.activeMatch?.round ?? null
+  );
+  const [roundExpiresAt, setRoundExpiresAt] = useState<string | null>(
+    initialRoom.activeMatch?.roundExpiresAt ?? null
+  );
+  const [secondsLeft, setSecondsLeft] = useState<number>(() => {
+    if (!initialRoom.activeMatch?.roundExpiresAt) return 0;
+    return Math.max(
+      0,
+      Math.ceil((new Date(initialRoom.activeMatch.roundExpiresAt).getTime() - Date.now()) / 1000)
+    );
+  });
   const [submitting, setSubmitting] = useState(false);
-  const [submittedRound, setSubmittedRound] = useState<number | null>(null);
+  const [submittedRound, setSubmittedRound] = useState<number | null>(
+    initialRoom.activeMatch?.submittedByCurrentUser
+      ? initialRoom.activeMatch.currentRoundIndex
+      : null
+  );
   const [feedback, setFeedback] = useState<MinigameSubmissionResponse | null>(null);
-  const [finalBadges, setFinalBadges] = useState<BadgeId[]>([]);
-  const [liveBossHpPercent, setLiveBossHpPercent] = useState<number | undefined>(undefined);
+  const [finalBadges, setFinalBadges] = useState<BadgeId[]>(initialRoom.finalBadges ?? []);
+  const [liveBossHpPercent, setLiveBossHpPercent] = useState<number | undefined>(
+    initialRoom.activeMatch?.bossHpPercent
+  );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const roundStartMsRef = useRef<number>(Date.now());
+  const advancedRoundsRef = useRef<Set<number>>(new Set());
+  const fanfarePlayedRef = useRef<boolean>(initialRoom.status === 'COMPLETED');
+
+  const hydrateFromSnapshot = useCallback(
+    (room: RoomSnapshot) => {
+      setPlayers(room.players);
+      setRoomStatus(room.status);
+
+      if (room.status === 'COMPLETED') {
+        setActiveRound(null);
+        setRoundExpiresAt(null);
+        setFinalBadges(room.finalBadges ?? []);
+        if (!fanfarePlayedRef.current) {
+          fanfarePlayedRef.current = true;
+          playCue('fanfare');
+        }
+        return;
+      }
+
+      if (room.activeMatch) {
+        const active = room.activeMatch;
+        setMatchId(active.matchId);
+        setLiveBossHpPercent(active.bossHpPercent);
+        setRoundExpiresAt(active.roundExpiresAt);
+
+        setActiveRound((prev) => {
+          if (
+            !prev ||
+            prev.roundIndex !== active.currentRoundIndex ||
+            prev.minigameId !== active.round?.minigameId
+          ) {
+            roundStartMsRef.current = Date.now();
+            setFeedback(null);
+          }
+          return active.round;
+        });
+
+        if (active.submittedByCurrentUser) {
+          setSubmittedRound(active.currentRoundIndex);
+        } else {
+          setSubmittedRound((prev) =>
+            prev !== null && prev !== active.currentRoundIndex ? null : prev
+          );
+        }
+      }
+    },
+    [playCue]
+  );
 
   const handleRealtimeEvent = useCallback(
     (event: RoomRealtimeEvent) => {
@@ -87,6 +144,7 @@ export function RoomExperience({
           setRoomStatus('IN_PROGRESS');
           setSubmittedRound(null);
           setFeedback(null);
+          fanfarePlayedRef.current = false;
           if (event.round.minigameId === 'cyber-boss-rush') {
             setLiveBossHpPercent(event.round.bossHpPercent);
           } else {
@@ -114,8 +172,12 @@ export function RoomExperience({
           setPlayers(event.leaderboard);
           setRoomStatus('COMPLETED');
           setActiveRound(null);
+          setRoundExpiresAt(null);
           setFinalBadges(event.badgesByUser[currentUserId] ?? []);
-          playCue('fanfare');
+          if (!fanfarePlayedRef.current) {
+            fanfarePlayedRef.current = true;
+            playCue('fanfare');
+          }
           break;
       }
     },
@@ -129,7 +191,7 @@ export function RoomExperience({
     onEvent: handleRealtimeEvent,
   });
 
-  // Fallback polling when Supabase client Realtime credentials are absent in local/test runs.
+  // Fallback polling every 2000ms when Realtime is disconnected (or in non-Realtime test envs)
   useEffect(() => {
     if (connected || authForbidden) {
       return;
@@ -139,19 +201,19 @@ export function RoomExperience({
       try {
         const res = await fetch(`/api/rooms/${initialRoom.code}`);
         if (!res.ok) return;
-        const data = (await res.json()) as { room?: RoomSnapshotData };
+        const data = (await res.json()) as { room?: RoomSnapshot };
         if (data.room) {
-          setPlayers(data.room.players);
-          setRoomStatus(data.room.status);
+          hydrateFromSnapshot(data.room);
         }
       } catch {
         // Ignore transient network hiccups.
       }
-    }, 3000);
+    }, 2000);
 
     return () => clearInterval(timer);
-  }, [connected, authForbidden, initialRoom.code]);
+  }, [connected, authForbidden, initialRoom.code, hydrateFromSnapshot]);
 
+  // Round countdown timer
   useEffect(() => {
     if (!roundExpiresAt) {
       setSecondsLeft(0);
@@ -159,7 +221,10 @@ export function RoomExperience({
     }
 
     const updateTimer = () => {
-      const remaining = Math.max(0, Math.ceil((new Date(roundExpiresAt).getTime() - Date.now()) / 1000));
+      const remaining = Math.max(
+        0,
+        Math.ceil((new Date(roundExpiresAt).getTime() - Date.now()) / 1000)
+      );
       setSecondsLeft(remaining);
     };
     updateTimer();
@@ -167,8 +232,65 @@ export function RoomExperience({
     return () => clearInterval(interval);
   }, [roundExpiresAt]);
 
+  // C-01: Server-authoritative round-timeout recovery (triggers once per roundIndex)
+  useEffect(() => {
+    if (roomStatus !== 'IN_PROGRESS' || !matchId || !activeRound || !roundExpiresAt) {
+      return;
+    }
+    if (secondsLeft > 0) {
+      return;
+    }
+
+    const roundIdx = activeRound.roundIndex;
+    if (advancedRoundsRef.current.has(roundIdx)) {
+      return;
+    }
+
+    const delayMs = Math.max(200, new Date(roundExpiresAt).getTime() + 2200 - Date.now());
+    const timeoutId = setTimeout(async () => {
+      if (advancedRoundsRef.current.has(roundIdx)) {
+        return;
+      }
+      advancedRoundsRef.current.add(roundIdx);
+
+      try {
+        await fetch(`/api/matches/${matchId}/advance`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ matchId }),
+        });
+
+        if (!connected) {
+          const res = await fetch(`/api/rooms/${initialRoom.code}`);
+          if (res.ok) {
+            const data = (await res.json()) as { room?: RoomSnapshot };
+            if (data.room) {
+              hydrateFromSnapshot(data.room);
+            }
+          }
+        }
+      } catch {
+        // Retry allowed on next round/refresh if transient network error occurs.
+      }
+    }, delayMs);
+
+    return () => clearTimeout(timeoutId);
+  }, [
+    roomStatus,
+    matchId,
+    activeRound,
+    roundExpiresAt,
+    secondsLeft,
+    connected,
+    initialRoom.code,
+    hydrateFromSnapshot,
+  ]);
+
   async function handleStartMatch() {
     setErrorMsg(null);
+    advancedRoundsRef.current.clear();
+    fanfarePlayedRef.current = false;
+
     try {
       const res = await fetch('/api/matches/start', {
         method: 'POST',
@@ -237,6 +359,16 @@ export function RoomExperience({
       setPlayers((prev) =>
         prev.map((p) => (p.userId === currentUserId ? { ...p, score: result.totalPlayerScore } : p))
       );
+
+      if (!connected) {
+        const roomRes = await fetch(`/api/rooms/${initialRoom.code}`);
+        if (roomRes.ok) {
+          const roomData = (await roomRes.json()) as { room?: RoomSnapshot };
+          if (roomData.room) {
+            hydrateFromSnapshot(roomData.room);
+          }
+        }
+      }
     } catch {
       setErrorMsg(t.genericError);
     } finally {

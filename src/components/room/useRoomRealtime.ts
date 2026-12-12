@@ -1,8 +1,10 @@
 'use client';
 
-import { createClient, type RealtimeChannel } from '@supabase/supabase-js';
+import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import { useEffect, useState } from 'react';
-import type { RoomRealtimeEvent } from '@/types/game';
+import type { RealtimeAuthResponse, RoomRealtimeEvent } from '@/types/game';
+
+const REALTIME_RENEWAL_INTERVAL_MS = 4 * 60 * 1000; // 4 minutes (before 5m JWT expiry)
 
 interface UseRoomRealtimeParams {
   roomCode: string;
@@ -34,9 +36,14 @@ export function useRoomRealtime({
 
     let isDisposed = false;
     let activeChannel: RealtimeChannel | null = null;
-    let supabaseClient: ReturnType<typeof createClient> | null = null;
+    let supabaseClient: SupabaseClient | null = null;
+    let renewalTimer: ReturnType<typeof setInterval> | null = null;
 
     const cleanupChannel = () => {
+      if (renewalTimer) {
+        clearInterval(renewalTimer);
+        renewalTimer = null;
+      }
       if (activeChannel && supabaseClient) {
         const channelToRemove = activeChannel;
         activeChannel = null;
@@ -49,23 +56,31 @@ export function useRoomRealtime({
     };
     window.addEventListener('pagehide', handlePageHide);
 
+    async function fetchRealtimeAuth(): Promise<RealtimeAuthResponse | null> {
+      const authRes = await fetch('/api/realtime/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomCode }),
+      });
+
+      if (authRes.status === 403 || authRes.status === 401) {
+        if (!isDisposed) setAuthForbidden(true);
+        return null;
+      }
+      if (!authRes.ok) {
+        return null;
+      }
+
+      return (await authRes.json()) as RealtimeAuthResponse;
+    }
+
     async function connectRealtime() {
       try {
-        const authRes = await fetch('/api/realtime/auth', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ roomCode }),
-        });
-
-        if (authRes.status === 403 || authRes.status === 401) {
-          if (!isDisposed) setAuthForbidden(true);
-          return;
-        }
-        if (!authRes.ok) {
+        const authData = await fetchRealtimeAuth();
+        if (!authData || isDisposed) {
           return;
         }
 
-        const authData = (await authRes.json()) as { token: string; topic: string };
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
         const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
@@ -73,16 +88,17 @@ export function useRoomRealtime({
           return;
         }
 
-        supabaseClient = createClient(supabaseUrl, supabaseAnonKey, {
+        const client = createClient(supabaseUrl, supabaseAnonKey, {
           auth: {
             persistSession: false,
             autoRefreshToken: false,
           },
         });
+        supabaseClient = client;
 
-        await supabaseClient.realtime.setAuth(authData.token);
+        await client.realtime.setAuth(authData.token);
 
-        const channel = supabaseClient.channel(authData.topic, {
+        const channel = client.channel(authData.topic, {
           config: {
             private: true,
             presence: { key: currentUserId },
@@ -109,6 +125,21 @@ export function useRoomRealtime({
                 userId: currentUserId,
                 username: currentUsername,
               });
+
+              if (renewalTimer) {
+                clearInterval(renewalTimer);
+              }
+              renewalTimer = setInterval(async () => {
+                if (isDisposed) return;
+                try {
+                  const fresh = await fetchRealtimeAuth();
+                  if (fresh && !isDisposed) {
+                    await client.realtime.setAuth(fresh.token);
+                  }
+                } catch {
+                  // Transient renewal errors will retry on next interval or fallback polling.
+                }
+              }, REALTIME_RENEWAL_INTERVAL_MS);
             } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
               setConnected(false);
             }

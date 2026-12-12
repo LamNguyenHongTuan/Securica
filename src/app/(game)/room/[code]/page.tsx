@@ -5,15 +5,7 @@ import { useEffect, useState } from 'react';
 import { RoomExperience } from '@/components/room/RoomExperience';
 import { AppHeader } from '@/components/ui/AppHeader';
 import { useLocale } from '@/lib/i18n/LocaleProvider';
-import type { RoomPlayerSummary } from '@/types/game';
-
-interface RoomSnapshotData {
-  id: string;
-  code: string;
-  status: 'WAITING' | 'IN_PROGRESS' | 'COMPLETED' | 'EXPIRED';
-  hostUserId: string;
-  players: RoomPlayerSummary[];
-}
+import type { AuthUserResponse, RoomSnapshot } from '@/types/game';
 
 export default function RoomPage() {
   const params = useParams<{ code: string }>();
@@ -21,8 +13,8 @@ export default function RoomPage() {
   const { t } = useLocale();
   const roomCode = params?.code ?? '';
 
-  const [user, setUser] = useState<{ userId: string; username: string } | null>(null);
-  const [room, setRoom] = useState<RoomSnapshotData | null>(null);
+  const [user, setUser] = useState<AuthUserResponse | null>(null);
+  const [room, setRoom] = useState<RoomSnapshot | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -37,14 +29,14 @@ export default function RoomPage() {
         router.push('/lobby');
         return;
       }
-      const meData = (await meRes.json()) as { userId: string; username: string };
+      const meData = (await meRes.json()) as AuthUserResponse;
 
       const roomRes = await fetch(`/api/rooms/${roomCode}`);
       if (!roomRes.ok) {
         router.push('/lobby');
         return;
       }
-      const roomData = (await roomRes.json()) as { room: RoomSnapshotData };
+      const roomData = (await roomRes.json()) as { room: RoomSnapshot };
 
       if (active) {
         setUser(meData);

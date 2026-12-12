@@ -46,40 +46,48 @@ export default function PasswordForgeCanvas({
       <MascotDialogue lines={pickLines(round.promptLines)} />
 
       <div className="overflow-hidden rounded-3xl border-4 border-sky-200 bg-sky-950 p-2 shadow-inner">
-        <Stage width={640} height={220} className="mx-auto max-w-full">
+        <Stage width={640} height={224} className="mx-auto max-w-full">
           <Layer>
             {/* 2D Forge Workshop Backdrop */}
-            <Rect x={0} y={0} width={640} height={220} fill="#0C4A6E" cornerRadius={20} />
-            {/* Glowing Anvil */}
-            <Rect x={240} y={142} width={160} height={42} fill="#334155" cornerRadius={12} />
-            <Rect x={210} y={120} width={220} height={28} fill="#475569" cornerRadius={10} />
+            <Rect x={0} y={0} width={640} height={224} fill="#0C4A6E" cornerRadius={20} />
+            {/* Glowing Anvil (strictly separated above crystal blocks) */}
+            <Rect x={240} y={118} width={160} height={28} fill="#334155" cornerRadius={10} />
+            <Rect x={210} y={102} width={220} height={22} fill="#475569" cornerRadius={10} />
             {/* Crystal Shield Slot */}
             <Circle
               x={320}
-              y={74}
-              radius={36}
-              fill={selectedId ? '#10B981' : '#38BDF8'}
+              y={56}
+              radius={34}
+              fill={selectedId ? '#0284C7' : '#38BDF8'}
               stroke="#FFFFFF"
               strokeWidth={4}
             />
             <Text
-              x={210}
-              y={64}
-              width={220}
+              x={190}
+              y={48}
+              width={260}
               align="center"
-              text={selectedId ? 'KEY FORGED!' : 'TAP A SHIELD KEY'}
-              fontSize={16}
+              text={
+                selectedId
+                  ? locale === 'vi'
+                    ? 'ĐÃ RÈN KHIÊN!'
+                    : 'KEY FORGED!'
+                  : locale === 'vi'
+                    ? 'CHẠM CHÌA KHÓA KHIÊN'
+                    : 'TAP A SHIELD KEY'
+              }
+              fontSize={14}
               fontStyle="bold"
               fill="#FFFFFF"
             />
-            {/* Hacker Brute-Force Meter */}
+            {/* Hacker Brute-Force Meter (neutral sky-blue while awaiting server verdict) */}
             <Rect x={24} y={20} width={190} height={28} fill="#0F172A" cornerRadius={10} />
             <Rect
               x={28}
               y={24}
-              width={selectedId ? 36 : 150}
+              width={selectedId ? 95 : 150}
               height={20}
-              fill={selectedId ? '#10B981' : '#F43F5E'}
+              fill={selectedId ? '#38BDF8' : '#F43F5E'}
               cornerRadius={8}
             />
             <Text
@@ -90,7 +98,7 @@ export default function PasswordForgeCanvas({
               fontStyle="bold"
               fill="#BAE6FD"
             />
-            {/* Interactive 2D Crystal Blocks */}
+            {/* Interactive 2D Crystal Blocks (non-overlapping at y=164, height=48) */}
             {round.forgeOptions.map((opt, idx) => {
               const bx = 24 + idx * 152;
               const isSelected = selectedId === opt.choice_id;
@@ -98,15 +106,15 @@ export default function PasswordForgeCanvas({
                 <Group
                   key={opt.choice_id}
                   x={bx}
-                  y={166}
+                  y={164}
                   onClick={() => handleSelect(opt.choice_id)}
                   onTap={() => handleSelect(opt.choice_id)}
                 >
                   <Rect
                     width={140}
                     height={48}
-                    fill={isSelected ? '#10B981' : '#F8FAFC'}
-                    stroke={isSelected ? '#047857' : '#38BDF8'}
+                    fill={isSelected ? '#0284C7' : '#F8FAFC'}
+                    stroke={isSelected ? '#FFFFFF' : '#38BDF8'}
                     strokeWidth={3}
                     cornerRadius={12}
                   />
