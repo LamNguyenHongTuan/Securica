@@ -129,6 +129,14 @@ test.describe('Milestone 2 Full 4-of-6 Match, Boss Rush & Security Regression (M
         expect(match1Games).not.toContain(minigameId);
         match1Games.push(minigameId);
 
+        // C-02: Reload Player 1 mid-round 1 and verify active minigame stage re-hydrates cleanly
+        if (roundIdx === 0) {
+          await pages[0]!.reload({ waitUntil: 'networkidle' });
+          await expect(pages[0]!.getByTestId(`minigame-${minigameId}`)).toBeVisible({
+            timeout: 15_000,
+          });
+        }
+
         // Zero free-text chat inputs in gameplay DOM
         await expect(pages[0]!.locator('input[type="text"], textarea')).toHaveCount(0);
 
@@ -150,10 +158,11 @@ test.describe('Milestone 2 Full 4-of-6 Match, Boss Rush & Security Regression (M
         for (let p = 0; p < 4; p += 1) {
           await expect(pages[p]!.getByTestId(`minigame-${minigameId}`)).toBeVisible({ timeout: 15_000 });
           await pages[p]!.getByTestId(`choice-${safeChoiceId}`).click();
-        }
-
-        if (minigameId === 'cyber-boss-rush') {
-          await expect(pages[0]!.getByTestId('boss-hp-value')).not.toContainText('100%');
+          if (minigameId === 'cyber-boss-rush' && p === 0) {
+            await expect(pages[0]!.getByTestId('boss-hp-value')).not.toContainText('100%', {
+              timeout: 10_000,
+            });
+          }
         }
       }
 

@@ -63,6 +63,7 @@ export default defineConfig({
       ...process.env,
       ...testEnv,
       NODE_ENV: 'test',
+      CYBERSCOUT_TEST_MODE: '1',
     },
   },
 });

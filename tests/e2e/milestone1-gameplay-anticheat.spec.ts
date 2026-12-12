@@ -103,9 +103,10 @@ test.describe('Gameplay Sync, VI/EN Switcher & Anti-Cheat (M1-E2E-07)', () => {
         for (let p = 0; p < 4; p += 1) {
           await expect(pages[p]!.getByTestId(`minigame-${minigameId}`)).toBeVisible({ timeout: 15_000 });
           await pages[p]!.getByTestId(`choice-${safeChoiceId}`).click();
+          if (p === 0) {
+            await expect(pages[0]!.getByTestId('round-feedback')).toBeVisible({ timeout: 10_000 });
+          }
         }
-
-        await expect(pages[0]!.getByTestId('round-feedback')).toBeVisible({ timeout: 10_000 });
       }
 
       expect(playedMinigames.size).toBe(startData.totalRounds);
