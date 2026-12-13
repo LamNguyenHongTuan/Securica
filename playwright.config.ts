@@ -62,7 +62,7 @@ export default defineConfig({
     env: {
       ...process.env,
       ...testEnv,
-      NODE_ENV: 'test',
+      NODE_ENV: process.env.CI ? 'production' : 'test',
       CYBERSCOUT_TEST_MODE: '1',
     },
   },

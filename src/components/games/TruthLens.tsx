@@ -22,13 +22,11 @@ export default function TruthLens({ round, disabled, onSubmitChoice }: TruthLens
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   function revealClue(clueId: string) {
-    setRevealedIds((prev) => {
-      if (prev.includes(clueId)) {
-        return prev;
-      }
-      playCue('tap');
-      return [...prev, clueId];
-    });
+    if (revealedIds.includes(clueId)) {
+      return;
+    }
+    playCue('tap');
+    setRevealedIds((prev) => (prev.includes(clueId) ? prev : [...prev, clueId]));
   }
 
   function inspectLensPosition(lensX: number, lensY: number) {

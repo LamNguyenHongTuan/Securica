@@ -95,14 +95,19 @@ export function RoomExperience({
         setRoundExpiresAt(active.roundExpiresAt);
 
         setActiveRound((prev) => {
-          if (
-            !prev ||
-            prev.roundIndex !== active.currentRoundIndex ||
-            prev.minigameId !== active.round?.minigameId
-          ) {
-            roundStartMsRef.current = Date.now();
-            setFeedback(null);
+          if (prev === null && active.round === null) {
+            return prev;
           }
+          if (
+            prev &&
+            active.round &&
+            prev.roundIndex === active.currentRoundIndex &&
+            prev.minigameId === active.round.minigameId
+          ) {
+            return prev;
+          }
+          roundStartMsRef.current = Date.now();
+          setFeedback(null);
           return active.round;
         });
 
@@ -233,15 +238,16 @@ export function RoomExperience({
   }, [roundExpiresAt]);
 
   // C-01: Server-authoritative round-timeout recovery (triggers once per roundIndex)
+  const activeRoundIndex = activeRound?.roundIndex;
   useEffect(() => {
-    if (roomStatus !== 'IN_PROGRESS' || !matchId || !activeRound || !roundExpiresAt) {
+    if (roomStatus !== 'IN_PROGRESS' || !matchId || activeRoundIndex === undefined || !roundExpiresAt) {
       return;
     }
     if (secondsLeft > 0) {
       return;
     }
 
-    const roundIdx = activeRound.roundIndex;
+    const roundIdx = activeRoundIndex;
     if (advancedRoundsRef.current.has(roundIdx)) {
       return;
     }
@@ -278,7 +284,7 @@ export function RoomExperience({
   }, [
     roomStatus,
     matchId,
-    activeRound,
+    activeRoundIndex,
     roundExpiresAt,
     secondsLeft,
     connected,

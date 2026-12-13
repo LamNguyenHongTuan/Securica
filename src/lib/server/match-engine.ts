@@ -396,8 +396,10 @@ export async function advanceRoundIfReadyOrExpired(
   });
 
   const now = new Date();
+  const activePlayerIds = new Set(match.room.players.map((p) => p.userId));
+  const activeRoundSubmissions = roundSubmissions.filter((sub) => activePlayerIds.has(sub.userId));
   const playerCount = match.room.players.length;
-  const allSubmitted = playerCount > 0 && roundSubmissions.length >= playerCount;
+  const allSubmitted = playerCount > 0 && activeRoundSubmissions.length >= playerCount;
   const isExpired = match.roundExpiresAt
     ? now.getTime() > match.roundExpiresAt.getTime() + ROUND_GRACE_MS
     : false;

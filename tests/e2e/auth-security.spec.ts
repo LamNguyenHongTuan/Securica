@@ -66,8 +66,8 @@ test.describe('Auth Security, Turnstile, Username Filter & Brute-Force Lockout (
     });
     expect(piiPayloadRes.status()).toBe(400);
 
-    // 4. H-01 regression check: CyberSkill99 (contains 'skill') MUST be accepted (201)
-    const skillHandle = 'CyberSkill99';
+    // 4. H-01 regression check: CyberSkill_<suffix> (contains 'skill') MUST be accepted (201)
+    const skillHandle = `CyberSkill_${uniqueSuffix()}`;
     createdUsernames.push(skillHandle);
     const skillRes = await request.post('/api/auth/register', {
       headers: { 'x-forwarded-for': '198.51.100.120' },

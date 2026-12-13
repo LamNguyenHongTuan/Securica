@@ -171,10 +171,9 @@ export function containsUnsafeFeedbackTerm(text: string): boolean {
     leetSpaced += LEETSPEAK_MAP[ch] ?? ch;
   }
   const enTokens = leetSpaced.split(/[^a-z0-9]+/).filter(Boolean);
-  const enCompact = leetSpaced.replace(/[^a-z0-9]/g, '');
 
   for (const term of ENGLISH_SUBSTRING_TERMS) {
-    if (term !== 'admin' && term !== 'moderator' && term !== 'cyberscoutstaff' && enCompact.includes(term)) {
+    if (term !== 'admin' && term !== 'moderator' && term !== 'cyberscoutstaff' && enTokens.includes(term)) {
       return true;
     }
   }

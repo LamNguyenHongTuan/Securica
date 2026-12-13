@@ -15,8 +15,9 @@ function getRedisClient(): Redis | null {
     return cachedRedis;
   }
   const env = getServerEnv();
+  const isTestMode = env.CYBERSCOUT_TEST_MODE === '1' || env.NODE_ENV !== 'production';
   if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) {
-    if (env.NODE_ENV === 'production') {
+    if (!isTestMode) {
       throw new Error('Upstash Redis credentials are required in production');
     }
     cachedRedis = null;

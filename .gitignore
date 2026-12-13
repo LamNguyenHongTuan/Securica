@@ -22,5 +22,6 @@ blob-report/
 
 # Logs & OS
 *.log
+cyberscout-*.txt
 .DS_Store
 Thumbs.db

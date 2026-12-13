@@ -131,7 +131,7 @@ test.describe('Milestone 2 Full 4-of-6 Match, Boss Rush & Security Regression (M
 
         // C-02: Reload Player 1 mid-round 1 and verify active minigame stage re-hydrates cleanly
         if (roundIdx === 0) {
-          await pages[0]!.reload({ waitUntil: 'networkidle' });
+          await pages[0]!.reload({ waitUntil: 'domcontentloaded' });
           await expect(pages[0]!.getByTestId(`minigame-${minigameId}`)).toBeVisible({
             timeout: 15_000,
           });

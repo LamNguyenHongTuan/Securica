@@ -150,9 +150,11 @@ function extractClientIp(headers: Headers): string {
     }
   }
 
-  const cfIp = headers.get('cf-connecting-ip')?.trim();
-  if (cfIp) {
-    return cfIp;
+  if (process.env.TRUST_CLOUDFLARE_PROXY === '1') {
+    const cfIp = headers.get('cf-connecting-ip')?.trim();
+    if (cfIp) {
+      return cfIp;
+    }
   }
 
   const vercelIp = headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim();
